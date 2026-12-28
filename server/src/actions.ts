@@ -290,6 +290,42 @@ type WeatherPayload = Omit<z.infer<typeof weatherShape>, "fetchedAt" | "stale">;
 
 const WEATHER_TTL_MS = 60 * 60 * 1000;
 
+/** The weather tool's result shape, validated at runtime (platform
+ * v33 types the tool content as generic JSON, so getWeather narrows
+ * it through this schema before use — a payload that does not match
+ * throws into the same stale-cache fallback as a failed lookup).
+ * Mirrors exactly the fields getWeather reads. */
+const weatherToolResult = z.object({
+  location: z.string(),
+  conditions: z.object({
+    temperature: z.number().nullable(),
+    unit: z.string(),
+    description: z.string(),
+    feels_like: z.number().nullable().optional(),
+    high: z.number().nullable().optional(),
+    low: z.number().nullable().optional(),
+    humidity_percent: z.number().nullable().optional(),
+    precipitation_chance: z.number().nullable().optional(),
+    wind: z.string().nullable().optional(),
+    sunrise: z.string().nullable().optional(),
+    sunset: z.string().nullable().optional(),
+    uv_index: z.number().nullable().optional(),
+    uv_description: z.string().nullable().optional(),
+    air_quality_index: z.number().nullable().optional(),
+    air_quality_description: z.string().nullable().optional(),
+  }),
+  forecast_days: z.array(
+    z.object({
+      date: z.string().nullable(),
+      summary: z.string().nullable(),
+      high: z.number().nullable(),
+      low: z.number().nullable(),
+      precipitation_chance: z.number().nullable().optional(),
+    }),
+  ),
+  alerts: z.array(z.string()).optional(),
+});
+
 const STATUS_TTL_MS = 10 * 60 * 1000;
 
 const SITE_DEFS = [
@@ -381,7 +417,7 @@ async function probeSite(
 //   toggle   — 🟡 on-demand: start/stop + restart. The FoxShare group
 //     is ONE row (foxshare) — one switch drives the whole group.
 //   device   — device rows: restart only, never power-off. The cloud server /
-//     TV-123 / Redmi are "device-status" instead: status only.
+//     TV-123 are "device-status" instead: status only.
 // confirm: "shout" marks rows whose stop/restart must pass the UI's
 // in-game-announcement confirmation step first (Mir2 + Surface).
 // ---------------------------------------------------------------------------
@@ -456,17 +492,13 @@ const PROGRAM_REGISTRY: ProgramDef[] = [
   { id: "hub-standby", name: "Foxuma 备用 Hub", nameEn: "Foxuma standby Hub", device: "office server", category: "toggle", note: "", noteEn: "", runLabel: false, confirm: false },
   { id: "docker-desktop-mini", name: "Docker Desktop 界面", nameEn: "Docker Desktop UI", device: "Mini PC", category: "toggle", note: "仅界面，引擎不动", noteEn: "UI only — the engine is untouched", runLabel: false, confirm: false },
   { id: "docker-desktop-office", name: "Docker Desktop 界面", nameEn: "Docker Desktop UI", device: "office server", category: "toggle", note: "仅界面，引擎不动", noteEn: "UI only — the engine is untouched", runLabel: false, confirm: false },
-  { id: "gdrive-redmi", name: "Drive 备份镜像", nameEn: "Drive backup mirror", device: "Redmi（Google Drive FS）", category: "toggle", note: "", noteEn: "", runLabel: false, confirm: false },
-  { id: "wechat-redmi", name: "微信", nameEn: "WeChat", device: "Redmi", category: "toggle", note: "", noteEn: "", runLabel: false, confirm: false },
-  { id: "douyin-redmi", name: "抖音", nameEn: "Douyin", device: "Redmi", category: "toggle", note: "", noteEn: "", runLabel: false, confirm: false },
   { id: "mir2", name: "Mir2 游戏服全套", nameEn: "Mir2 game server (full set)", device: "Surface", category: "toggle", note: "停止 / 重启前先在游戏内喊话公告", noteEn: "Announce in-game before stopping / restarting", runLabel: false, confirm: true },
-  // 设备行 · 仅重启键（云服务器 / TV-123 / Redmi 例外：仅状态）
+  // 设备行 · 仅重启键（云服务器 / TV-123 例外：仅状态）
   { id: "dev-mini-pc", name: "Mini PC", nameEn: "Mini PC", device: "设备", category: "device", note: "", noteEn: "", runLabel: false, confirm: false },
   { id: "dev-office", name: "Office server", nameEn: "Office server", device: "设备", category: "device", note: "", noteEn: "", runLabel: false, confirm: false },
   { id: "dev-surface", name: "Surface", nameEn: "Surface", device: "设备", category: "device", note: "重启前先在游戏内喊话公告", noteEn: "Announce in-game before restarting", runLabel: false, confirm: true },
   { id: "dev-cloud", name: "Cloud server", nameEn: "Cloud server", device: "设备", category: "device-status", note: "经云厂商面板重启", noteEn: "Restart via the cloud vendor console", runLabel: false, confirm: false },
   { id: "dev-tv123", name: "TV-123", nameEn: "TV-123", device: "设备", category: "device-status", note: "", noteEn: "", runLabel: false, confirm: false },
-  { id: "dev-redmi", name: "Redmi 笔记本", nameEn: "Redmi laptop", device: "设备", category: "device-status", note: "", noteEn: "", runLabel: false, confirm: false },
 ];
 
 const PROGRAM_BY_ID = new Map(PROGRAM_REGISTRY.map((p) => [p.id, p]));
@@ -632,7 +664,7 @@ const controlPanelResponse = z.object({
 export const Actions = {
   getStatus: defineAction({
     description:
-      "Returns live up/down status for the four public websites (probed over HTTPS with redirects followed, 2xx/3xx counts as up, one automatic retry before a site may be marked down, re-probed when the last check is over 10 minutes old) plus server status: the Mini PC follows the main site probe, and the office server shows the assistant's latest recorded inspection. All timestamps are instants the client renders in Toronto time.",
+      "Returns live up/down status for the four public websites (probed over HTTPS with redirects followed, 2xx/3xx counts as up, one automatic retry before a site may be marked down, re-probed when the last check is over 10 minutes old) plus server status: the Mini PC follows the web app probe, and the office server shows the assistant's latest recorded inspection. All timestamps are instants the client renders in Toronto time.",
     request: z.object({ force: z.boolean().default(false) }),
     response: statusResponse,
     handler: async (ctx, args): Promise<z.infer<typeof statusResponse>> => {
@@ -698,17 +730,17 @@ export const Actions = {
         };
       });
 
-      const mainSite = byKey.get("example.com");
+      const appSite = byKey.get("app.example.com");
       const officeServer = byKey.get("office-server");
       const servers: z.infer<typeof serverStatusShape>[] = [
         {
           key: "mini-pc",
           label: "Mini PC",
           sub: "home-office mini PC",
-          status: toSiteStatus(mainSite),
+          status: toSiteStatus(appSite),
           mode: "live",
-          checkedAt: mainSite ? mainSite.checkedAt.toISOString() : null,
-          detail: "Inferred from the main site public endpoint",
+          checkedAt: appSite ? appSite.checkedAt.toISOString() : null,
+          detail: "Inferred from the web app public endpoint",
         },
         {
           key: "office-server",
@@ -763,6 +795,7 @@ export const Actions = {
             checkedAt: now,
           },
         });
+      await touchMeta(ctx);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -833,7 +866,11 @@ export const Actions = {
           const result = await ctx.tool.weather(query, {
             language_code: "en",
           });
-          const w = result.content;
+          const parsedResult = weatherToolResult.safeParse(result.content);
+          if (!parsedResult.success) {
+            throw new Error("weather lookup returned an unexpected shape");
+          }
+          const w = parsedResult.data;
           if (w.conditions.temperature === null) {
             throw new Error("weather lookup returned no conditions");
           }
@@ -1064,6 +1101,24 @@ export const Actions = {
     },
   }),
 
+  getBoardStamp: defineAction({
+    description:
+      "Returns the board's change stamp only: the board_meta row's updated_at (bumped by touchMeta on every mutating action), ISO-serialized, or null when no meta row exists yet. The client polls this every 25 s while visible and refetches board data only when the stamp moves — read-only, no item queries.",
+    request: z.object({}),
+    response: z.object({ updatedAt: z.string().nullable() }),
+    handler: async (
+      ctx,
+    ): Promise<{ updatedAt: string | null }> => {
+      const db = ctx.db<typeof schema>();
+      const meta = await db
+        .select({ updatedAt: schema.boardMeta.updatedAt })
+        .from(schema.boardMeta)
+        .where(eq(schema.boardMeta.id, 1))
+        .limit(1);
+      return { updatedAt: meta[0]?.updatedAt.toISOString() ?? null };
+    },
+  }),
+
   getBoard: defineAction({
     description:
       "Returns all open board items grouped by section (including the v1.9.0 jason/money/growth pages), plus this Toronto week's cleared jason rows for the 待拍板 page's 本周已清 strip, and the board's last-updated timestamp.",
@@ -1161,21 +1216,32 @@ export const Actions = {
       const doneHistoryOut = doneState.history.filter(
         (b) => b.date !== todayKey,
       );
-      // Deadlines render in pure chronological order — dueDate
+      // Every due list renders in pure chronological order — dueDate
       // ascending, soonest first — regardless of the stored sort
       // values; undated items keep their stored order at the end.
+      // One comparator serves deadlines, the 待拍板 (jason) list
+      // (dueDate = the day the ask was raised, so chronological =
+      // longest-wait first, the same order the page's drag sort
+      // produces) and the money list (dueDate = the due date), so no
+      // feed can drift back into stored order.
+      const byDueDate = (
+        a: (typeof items)[number],
+        b: (typeof items)[number],
+      ) => {
+        if (a.dueDate && b.dueDate) {
+          return a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : a.id - b.id;
+        }
+        if (a.dueDate) return -1;
+        if (b.dueDate) return 1;
+        return a.sort - b.sort || a.id - b.id;
+      };
       const deadlines = items
         .filter((i) => i.section === "deadlines")
-        .sort((a, b) => {
-          if (a.dueDate && b.dueDate) {
-            return a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : a.id - b.id;
-          }
-          if (a.dueDate) return -1;
-          if (b.dueDate) return 1;
-          return a.sort - b.sort || a.id - b.id;
-        });
+        .sort(byDueDate);
       // v1.9.0 — 待拍板 page: open jason rows are already in the main
-      // (open-only) query; the page sorts them by drag days itself.
+      // (open-only) query; the feed hands them over chronologically
+      // by ask date and the page sorts them by drag days itself
+      // (the same order).
       // Cleared rows need a second look: jason rows closed inside the
       // current Toronto week (Monday 00:00 Toronto → now) form the
       // 本周已清 strip, newest closure first. Week membership is
@@ -1207,9 +1273,9 @@ export const Actions = {
         deadlines,
         lanes: items.filter((i) => i.section === "lanes"),
         china: items.filter((i) => i.section === "china"),
-        jasonOpen: items.filter((i) => i.section === "jason"),
+        jasonOpen: items.filter((i) => i.section === "jason").sort(byDueDate),
         jasonCleared,
-        money: items.filter((i) => i.section === "money"),
+        money: items.filter((i) => i.section === "money").sort(byDueDate),
         growth: items.filter((i) => i.section === "growth"),
         panel: items.filter((i) => i.section === "panel"),
         updatedAt: metaRow ? metaRow.updatedAt.toISOString() : null,
@@ -1997,6 +2063,7 @@ export const Actions = {
         text: `登记${programActionLabel(args.action)}请求 · 待 Tina 经 SSH 执行`,
         at: now,
       });
+      await touchMeta(ctx);
       ctx.invalidateQueries();
       return { ok: true, reason: "" };
     },
@@ -2069,6 +2136,7 @@ export const Actions = {
             : `回写：${programActionLabel(action)}执行失败 · 核验${args.status === "up" ? "在跑" : "不在"}${args.evidence ? ` · ${args.evidence}` : ""}`,
         at: now,
       });
+      await touchMeta(ctx);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -2247,6 +2315,56 @@ export const Actions = {
       await touchMeta(ctx);
       ctx.invalidateQueries();
       return { seeded: true };
+    },
+  }),
+
+  applyV260RemoveRedmiPrograms: defineAction({
+    description:
+      "One-time cleanup (Mark's direct order, 2026-11-19): the four Redmi programs (wechat-redmi, douyin-redmi, gdrive-redmi, dev-redmi) were removed from PROGRAM_REGISTRY, so this deletes their leftover stored rows — program_state, program_requests and program_audit entries for exactly those four ids — leaving no residue. Every other program's state, requests and audit rows are untouched, and the action is idempotent: re-running it after the rows are gone deletes nothing.",
+    request: z.object({}),
+    response: z.object({
+      stateRemoved: z.number(),
+      requestsRemoved: z.number(),
+      auditRemoved: z.number(),
+    }),
+    handler: async (
+      ctx,
+    ): Promise<{
+      stateRemoved: number;
+      requestsRemoved: number;
+      auditRemoved: number;
+    }> => {
+      const db = ctx.db<typeof schema>();
+      const removedIds = [
+        "wechat-redmi",
+        "douyin-redmi",
+        "gdrive-redmi",
+        "dev-redmi",
+      ];
+      const stateRows = await db
+        .delete(schema.programState)
+        .where(inArray(schema.programState.programId, removedIds))
+        .returning({ programId: schema.programState.programId });
+      const requestRows = await db
+        .delete(schema.programRequests)
+        .where(inArray(schema.programRequests.programId, removedIds))
+        .returning({ id: schema.programRequests.id });
+      const auditRows = await db
+        .delete(schema.programAudit)
+        .where(inArray(schema.programAudit.programId, removedIds))
+        .returning({ id: schema.programAudit.id });
+      if (
+        stateRows.length > 0 ||
+        requestRows.length > 0 ||
+        auditRows.length > 0
+      ) {
+        ctx.invalidateQueries();
+      }
+      return {
+        stateRemoved: stateRows.length,
+        requestsRemoved: requestRows.length,
+        auditRemoved: auditRows.length,
+      };
     },
   }),
 } satisfies ActionsModule;

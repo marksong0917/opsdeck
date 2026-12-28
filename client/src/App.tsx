@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
+
+/** Input limits derived from the actions' request schemas (v29):
+ * every form input that feeds a limited request field spreads its
+ * FIELDS entry instead of hand-writing limits. */
+const FIELDS = actionFields<typeof Actions>();
 
 type Board = ApiResponse<typeof api, "getBoard">;
 type Item = Board["today"][number];
@@ -85,6 +92,10 @@ const STR = {
     historyItemsUnit: "件",
     decisionsTitle: "待 Mark 拍板",
     decisionsEmpty: "暂无待拍板",
+    weekMoneyTitle: "本周钱况",
+    weekMoneyDeposit: "要定金",
+    weekMoneyCompletion: "要完成款",
+    weekMoneyAsOf: "截至",
     recentVerdict: "最近拍板",
     undo: "撤销",
     undoing: "撤销中…",
@@ -156,6 +167,7 @@ const STR = {
     errAdd: "没添加成功，再试一次。",
     errSave: "没保存成功，再试一次。",
     errProcess: "没处理成功，再试一次。",
+    titleRequired: "先填个标题吧。",
     tabsAria: "看板分页",
     page1: "第 1 页 · 工作台",
     page3: "第 3 页 · 回国待办",
@@ -397,6 +409,10 @@ const STR = {
     historyItemsUnit: "items",
     decisionsTitle: "Awaiting Mark's call",
     decisionsEmpty: "No decisions pending",
+    weekMoneyTitle: "This week's money",
+    weekMoneyDeposit: "Deposits to collect",
+    weekMoneyCompletion: "Completion balances",
+    weekMoneyAsOf: "As of",
     recentVerdict: "Latest call",
     undo: "Undo",
     undoing: "Undoing…",
@@ -468,6 +484,7 @@ const STR = {
     errAdd: "Couldn't add it — try again.",
     errSave: "Couldn't save — try again.",
     errProcess: "Couldn't do that — try again.",
+    titleRequired: "Give it a title first.",
     tabsAria: "Board pages",
     page1: "Page 1 · Workbench",
     page3: "Page 3 · China Trip",
@@ -964,8 +981,31 @@ function uiLocale(): string {
  * removed from PROGRAM_REGISTRY entirely (41 → 38) — folded or not,
  * they duplicated the 网站状态 card; website status lives only in
  * that card now. Closet Studio stays alone in the 折叠区 (1/1);
- * the site rows' stored state/audit history is kept, unlisted. */
-const BOARD_VERSION = "v2.5";
+ * the site rows' stored state/audit history is kept, unlisted.
+ * v2.8 = two page-1 strips made real (client only — no action,
+ * schema or data changes): (1) the 「等你拍板」 (decisions) strip is
+ * PERSISTENT — it always renders at the top of page 1. Populated it
+ * is the accent card exactly as before (count badge, answer /
+ * dismiss / undo flows untouched); empty it renders the same card
+ * in a quiet variant — the section title + 「暂无待拍板」 as calm
+ * dim text, no count badge — and a recent verdict with its undo
+ * now lives inside that empty card instead of the v1.8.2
+ * standalone thin line (the thin-line variant is gone; the undo
+ * behaviour is identical). Content rule for the strip: it is fed
+ * only by Main's daily decision summary with genuinely new items
+ * needing Mark's call — items Mark has parked under a
+ * never-re-raise ruling never enter it. (2) New 「本周钱况」 strip
+ * directly under the decisions strip (before 今日已完成）, fed by
+ * getBoard's money array (the server already returned it; the
+ * client ignored it until now): it reads exactly the two rows
+ * titled 「本周钱况 · 要定金」 / 「本周钱况 · 要完成款」, shows each
+ * CAD amount in the board's money caliber (thousands separators,
+ * exactly two decimals) side by side (stacked at phone width), an
+ * 「截至 YYYY-MM-DD」 line parsed from the rows' detail （要定金 row
+ * first, 要完成款 as fallback), and 尚未同步 for any figure whose
+ * row is missing or whose amount is null — never $0, never a
+ * guessed number. */
+const BOARD_VERSION = "v2.8";
 
 const LANE_ORDER = ["QuickBooks", "Foxuma", "General Ops", "外联", "设备与机器", "Mir2"];
 
@@ -1008,7 +1048,7 @@ function SvgIcon({
   );
 }
 
-type SectionKind = "decisions" | "today" | "deadlines" | "lanes" | "sites" | "servers" | "china" | "jason" | "growth" | "programs" | "history" | "weather" | "fx" | "panel";
+type SectionKind = "decisions" | "today" | "deadlines" | "lanes" | "sites" | "servers" | "china" | "jason" | "growth" | "programs" | "history" | "weather" | "fx" | "panel" | "money";
 
 function SectionGlyph({
   kind,
@@ -1147,6 +1187,16 @@ function SectionGlyph({
       </SvgIcon>
     );
   }
+  if (kind === "money") {
+    // Banknote: the 本周钱况 (this week's money) strip.
+    return (
+      <SvgIcon color={c} size={s} className="shrink-0">
+        <rect x="2" y="6" width="20" height="12" rx="2" />
+        <circle cx="12" cy="12" r="2" />
+        <path d="M6 12h.01M18 12h.01" />
+      </SvgIcon>
+    );
+  }
   return (
     <SvgIcon color={c} size={s} className="shrink-0">
       <polygon points="12 2 2 7 12 12 22 7 12 2" />
@@ -1175,6 +1225,7 @@ const TILE_STYLE: Record<SectionKind, { bg: string; fg: string }> = {
   weather: { bg: "rgba(245,185,66,0.14)", fg: "#d9930d" },
   fx: { bg: "rgba(0,168,112,0.10)", fg: "#00a870" },
   panel: { bg: "rgba(0,168,112,0.10)", fg: "#00a870" },
+  money: { bg: "rgba(0,168,112,0.10)", fg: "#00a870" },
 };
 
 function SectionTile({ kind }: { kind: SectionKind }) {
@@ -1450,6 +1501,15 @@ function torontoNowMinutes(): number {
   const hour = Number(parts.find((p) => p.type === "hour")?.value ?? "0");
   const minute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
   return hour * 60 + minute;
+}
+
+/** CAD figure in the board's money caliber: "$12,345.67" — thousands
+ * separators, exactly two decimals, no currency-code suffix. */
+function formatCad(amount: number): string {
+  return `$${amount.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
 function formatTorontoTime(d: Date): string {
@@ -2127,6 +2187,59 @@ function DoneTodayStrip({
   );
 }
 
+/** 本周钱况 strip (v2.8): page 1's weekly money glance, fed by
+ * getBoard's money array — the two rows the weekly collections feed
+ * writes under the exact titles 「本周钱况 · 要定金」 and
+ * 「本周钱况 · 要完成款」. A row that is missing, or whose numeric
+ * amount is null, reads 尚未同步 — never $0, never a guessed figure.
+ * The as-of line parses the leading 「截至 YYYY-MM-DD」 out of a row's
+ * detail (the 要定金 row first, the 要完成款 row as fallback); with
+ * no parseable date the line is simply absent. */
+function WeekMoneyStrip({ money }: { money: Item[] }) {
+  const depositRow = money.find((i) => i.title === "本周钱况 · 要定金");
+  const completionRow = money.find((i) => i.title === "本周钱况 · 要完成款");
+  const asOfOf = (row: Item | undefined): string | null => {
+    if (!row) return null;
+    const m = /^截至\s*(\d{4}-\d{2}-\d{2})/.exec(row.detail.trim());
+    return m ? (m[1] ?? null) : null;
+  };
+  const asOf = asOfOf(depositRow) ?? asOfOf(completionRow);
+  const figure = (label: string, row: Item | undefined) => (
+    <div className="min-w-0">
+      <p className="text-[13px] text-[var(--dim)]">{label}</p>
+      {row && row.amount != null ? (
+        <p className="mt-0.5 truncate text-xl font-semibold tabular-nums tracking-tight text-[var(--text)]">
+          {formatCad(row.amount)}
+        </p>
+      ) : (
+        <p className="mt-0.5 text-base font-medium text-[var(--dim)]">
+          {t("notSynced")}
+        </p>
+      )}
+    </div>
+  );
+  return (
+    <section
+      aria-label={t("weekMoneyTitle")}
+      className={`${CARD_CLASS} mt-2 [@media(max-height:949px)]:mt-1.5`}
+    >
+      <h2 className="flex items-center gap-2.5 text-base font-semibold tracking-tight text-[var(--text)]">
+        <SectionTile kind="money" />
+        {t("weekMoneyTitle")}
+      </h2>
+      <div className="mt-2 grid grid-cols-1 gap-3 min-[480px]:grid-cols-2">
+        {figure(t("weekMoneyDeposit"), depositRow)}
+        {figure(t("weekMoneyCompletion"), completionRow)}
+      </div>
+      {asOf ? (
+        <p className="mt-2 text-xs text-[var(--dim)]">
+          {t("weekMoneyAsOf")} {asOf}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 function shiftDateKey(key: string, days: number): string {
   const d = new Date(`${key}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
@@ -2462,7 +2575,7 @@ const PROG_COMPANY_IDS: readonly string[] = [
   "ollama-supervisor",
   // On-demand company services.
   "paperless", "hub-standby", "docker-desktop-mini",
-  "docker-desktop-office", "gdrive-redmi",
+  "docker-desktop-office",
 ];
 const PROG_PERSONAL_IDS: readonly string[] = [
   // Mir nightly backup rides with the game it protects.
@@ -2472,7 +2585,7 @@ const PROG_PERSONAL_IDS: readonly string[] = [
   // FoxShare (personal file sharing across Mark's own machines).
   "foxshare",
   // Personal tools + the Mir2 server itself.
-  "open-webui", "stirling-pdf", "wechat-redmi", "douyin-redmi", "mir2",
+  "open-webui", "stirling-pdf", "mir2",
 ];
 const PROG_FOLDED_IDS: readonly string[] = [
   "closet-studio",
@@ -2830,7 +2943,6 @@ function ProgramsSection() {
   const programsQuery = useQuery({
     queryKey: ["programs"],
     queryFn: () => api.getPrograms({}),
-    refetchInterval: 60_000,
   });
   const [confirmFor, setConfirmFor] = useState<{
     program: ProgramEntry;
@@ -3139,7 +3251,7 @@ function serverDisplaySub(server: { key: string; sub: string }): string {
 
 function serverDisplayDetail(server: { key: string; detail: string }): string {
   if (server.key === "mini-pc") {
-    return activeLang === "zh" ? "经主站公开入口判断" : "Judged via the main site public entry";
+    return activeLang === "zh" ? "经 Web 应用公开入口判断" : "Judged via the web app public entry";
   }
   return server.detail;
 }
@@ -3555,22 +3667,35 @@ function AddChinaForm({
 }) {
   const [title, setTitle] = useState("");
   const [detail, setDetail] = useState("");
+  const [titleError, setTitleError] = useState("");
   return (
     <form
       className="mb-3 space-y-2 rounded-[8px] border border-[var(--border)] bg-[var(--fill)] p-3"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!title.trim()) return;
+        if (!title.trim()) {
+          setTitleError(t("titleRequired"));
+          return;
+        }
         onSubmit({ title: title.trim(), detail: detail.trim() });
       }}
     >
       <input
+        {...FIELDS.addItem.title}
         aria-label={t("formTitleAria")}
         className={INPUT_CLASS}
         value={title}
-        onChange={(e) => setTitle(e.target.value)}
+        onChange={(e) => {
+          setTitle(e.target.value);
+          if (titleError) setTitleError("");
+        }}
         placeholder={t("titlePh")}
       />
+      {titleError ? (
+        <p role="alert" className="text-sm text-[#d92d20] dark:text-[#ff9d97]">
+          {titleError}
+        </p>
+      ) : null}
       <input
         aria-label={t("formDetailAria")}
         className={INPUT_CLASS}
@@ -3581,7 +3706,7 @@ function AddChinaForm({
       <div className="flex gap-2">
         <button
           type="submit"
-          disabled={!title.trim() || pending}
+          disabled={pending}
           className="h-10 flex-1 rounded-[6px] bg-[var(--accent)] text-[15px] font-semibold text-white transition hover:bg-[var(--accent-hover)] active:bg-[var(--accent-active)] disabled:opacity-50"
         >
           {pending ? t("adding") : t("add")}
@@ -3634,7 +3759,7 @@ function DeadlineGroups({
                 <span className="text-[var(--dim)]"> · {item.detail}</span>
               ) : null}
             </span>
-            <StatusPill status={item.status} />
+            <StatusPill item={item} />
             <span className="flex w-[84px] shrink-0 items-center justify-end">
               {left !== null ? <DeadlineChip left={left} /> : null}
             </span>
@@ -3671,12 +3796,36 @@ const STATUS_LABELS: Record<string, { zh: string; en: string }> = {
   blocked: { zh: "受阻", en: "Blocked" },
 };
 
-function StatusPill({ status }: { status: string }) {
-  if (!status) return null;
+/** Blocked / held markers in the feeds' own words: the exact status
+ * "blocked", or an explicit HELD / 受阻 / 堵点 / 三堵 / 卡住 / 阻塞
+ * note carried in the status or the detail. Waiting-on-someone prose
+ * （等待中 / 等 X 回复） is the board's normal state, never a block,
+ * and a bare 卡/堵 in prose never matches （打卡 is a false friend) —
+ * 卡 counts only inside the status text itself, where the pill has
+ * always read it （余项卡硬件）. */
+const BLOCKED_MARKER_RE = /blocked|held|受阻|堵点|三堵|卡住|阻塞/i;
+
+/** The board's blocked state, derived from everything the item
+ * itself says — an item the feed marks blocked or held renders
+ * blocked even when the marker lives in the detail instead of the
+ * exact status string (e.g. a lane stamped 等待中 whose detail says
+ * 部署 HELD）. */
+function isBlockedItem(item: Item): boolean {
+  return (
+    item.status === "blocked" ||
+    BLOCKED_MARKER_RE.test(item.status) ||
+    BLOCKED_MARKER_RE.test(item.detail)
+  );
+}
+
+function StatusPill({ item }: { item: Item }) {
+  const status = item.status;
+  const blocked = isBlockedItem(item);
+  if (!status && !blocked) return null;
   let cls = "bg-[var(--fill)] text-[var(--dim)]";
   if (status === "进行中") {
     cls = "bg-[#0077fa]/10 text-[#0063d1] dark:bg-[#4d9fff]/15 dark:text-[#8fbeff]";
-  } else if (status === "blocked") {
+  } else if (blocked) {
     // Blocked is its own third state: amber, never the green done tint.
     cls = "bg-[#ff9d0a]/15 text-[#a15e00] dark:text-[#ffc65c]";
   } else if (/完成|已发|已录/.test(status)) {
@@ -3684,7 +3833,16 @@ function StatusPill({ status }: { status: string }) {
   } else if (/注意|异常|过期|卡/.test(status)) {
     cls = "bg-[#ff9d0a]/15 text-[#a15e00] dark:text-[#ffc65c]";
   }
-  const label = STATUS_LABELS[status]?.[activeLang] ?? status;
+  // When the block is spelled out only in the detail (or the status
+  // is a plain waiting word), the pill speaks the blocked state
+  // itself; a status carrying its own marker （余项卡硬件） keeps its
+  // own words in the blocked amber.
+  const statusCarriesMarker =
+    BLOCKED_MARKER_RE.test(status) || /卡/.test(status);
+  const label =
+    blocked && !statusCarriesMarker
+      ? (STATUS_LABELS.blocked?.[activeLang] ?? status)
+      : (STATUS_LABELS[status]?.[activeLang] ?? status);
   return (
     <span
       className={`${BADGE_CLASS} font-medium ${cls}`}
@@ -3957,8 +4115,8 @@ function JasonPage({
               <span className="text-xs text-[var(--dim)]">{t("jasonHardDate")}</span>
               <DeadlineChip left={daysUntil(hard)} />
             </span>
-          ) : item.status ? (
-            <StatusPill status={item.status} />
+          ) : item.status || isBlockedItem(item) ? (
+            <StatusPill item={item} />
           ) : null}
         </div>
       </>
@@ -4262,10 +4420,14 @@ function ItemPanel({
         ? t("panelEditJason")
         : t("panelEditDeadline");
   const composedStatus = isJason ? hardDate || statusText : statusText;
-  const canSubmit = title.trim().length > 0 && !busy;
+  const [titleError, setTitleError] = useState("");
 
   const submit = () => {
-    if (!canSubmit) return;
+    if (!title.trim()) {
+      setTitleError(t("titleRequired"));
+      return;
+    }
+    if (busy) return;
     const fields = {
       title: title.trim(),
       detail: detail.trim(),
@@ -4317,15 +4479,40 @@ function ItemPanel({
             <label htmlFor="item-panel-title" className={labelClass}>
               {t("fieldTitle")}
             </label>
-            <input
-              id="item-panel-title"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={t("titlePh")}
-              aria-label={t("formTitleAria")}
-              autoFocus
-              className={INPUT_CLASS}
-            />
+            {item ? (
+              <input
+                {...FIELDS.updateItem.title}
+                id="item-panel-title"
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  if (titleError) setTitleError("");
+                }}
+                placeholder={t("titlePh")}
+                aria-label={t("formTitleAria")}
+                autoFocus
+                className={INPUT_CLASS}
+              />
+            ) : (
+              <input
+                {...FIELDS.addItem.title}
+                id="item-panel-title"
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  if (titleError) setTitleError("");
+                }}
+                placeholder={t("titlePh")}
+                aria-label={t("formTitleAria")}
+                autoFocus
+                className={INPUT_CLASS}
+              />
+            )}
+            {titleError ? (
+              <p role="alert" className="mt-1 text-sm text-[#d92d20] dark:text-[#ff9d97]">
+                {titleError}
+              </p>
+            ) : null}
           </div>
           <div>
             <label htmlFor="item-panel-date" className={labelClass}>
@@ -4402,7 +4589,7 @@ function ItemPanel({
           <div className="flex gap-2 pt-1">
             <button
               type="submit"
-              disabled={!canSubmit}
+              disabled={busy}
               className="h-10 flex-1 rounded-[6px] bg-[var(--accent)] text-[15px] font-semibold text-white transition hover:bg-[var(--accent-hover)] active:bg-[var(--accent-active)] disabled:opacity-50"
             >
               {busy ? t("processing") : state.mode === "create" ? t("add") : t("save")}
@@ -5085,7 +5272,7 @@ function DecisionItem({
     <li id={`board-item-${item.id}`} className="scroll-mt-24 py-2.5 first:pt-1 last:pb-0">
       <div className="flex items-start justify-between gap-3">
         <p className="text-base font-medium leading-relaxed text-[var(--text)]">{item.title}</p>
-        <StatusPill status={item.status} />
+        <StatusPill item={item} />
       </div>
       {item.detail ? (
         <p className="mt-1 text-[15px] leading-relaxed text-[var(--dim)]">{item.detail}</p>
@@ -5198,11 +5385,13 @@ function LaneRow({
   const [title, setTitle] = useState(item.title);
   const [detail, setDetail] = useState(item.detail);
   const [status, setStatus] = useState(item.status);
+  const [titleError, setTitleError] = useState("");
 
   const openEditor = () => {
     setTitle(item.title);
     setDetail(item.detail);
     setStatus(item.status);
+    setTitleError("");
     setEditing(true);
   };
 
@@ -5211,12 +5400,21 @@ function LaneRow({
       <li id={`board-item-${item.id}`} className="scroll-mt-24 py-2">
         <div className="space-y-2">
           <input
+            {...FIELDS.updateItem.title}
             aria-label={t("formTitleAria")}
             className={INPUT_CLASS}
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              if (titleError) setTitleError("");
+            }}
             placeholder={t("titlePh")}
           />
+          {titleError ? (
+            <p role="alert" className="text-sm text-[#d92d20] dark:text-[#ff9d97]">
+              {titleError}
+            </p>
+          ) : null}
           <input
             aria-label={t("formDetailAria")}
             className={INPUT_CLASS}
@@ -5234,8 +5432,11 @@ function LaneRow({
           <div className="flex gap-2">
             <button
               type="button"
-              disabled={!title.trim()}
               onClick={() => {
+                if (!title.trim()) {
+                  setTitleError(t("titleRequired"));
+                  return;
+                }
                 onSave({ title: title.trim(), detail: detail.trim(), status: status.trim() });
                 setEditing(false);
               }}
@@ -5281,7 +5482,7 @@ function LaneRow({
             <ChevronDownIcon size={13} />
           </span>
         </button>
-        <StatusPill status={item.status} />
+        <StatusPill item={item} />
       </div>
       {expanded ? (
         <div className="pb-1 pl-[22px]">
@@ -5344,13 +5545,17 @@ function AddLaneForm({
   const [customLane, setCustomLane] = useState("");
   const [title, setTitle] = useState("");
   const [detail, setDetail] = useState("");
+  const [titleError, setTitleError] = useState("");
   const lane = laneChoice === "其他" ? customLane.trim() || "其他" : laneChoice;
   return (
     <form
       className="mb-3 space-y-2 rounded-[8px] border border-[var(--border)] bg-[var(--fill)] p-3"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!title.trim()) return;
+        if (!title.trim()) {
+          setTitleError(t("titleRequired"));
+          return;
+        }
         onSubmit({ lane, title: title.trim(), detail: detail.trim() });
       }}
     >
@@ -5382,12 +5587,21 @@ function AddLaneForm({
         />
       ) : null}
       <input
+        {...FIELDS.addItem.title}
         aria-label={t("formTitleAria")}
         className={INPUT_CLASS}
         value={title}
-        onChange={(e) => setTitle(e.target.value)}
+        onChange={(e) => {
+          setTitle(e.target.value);
+          if (titleError) setTitleError("");
+        }}
         placeholder={t("titlePh")}
       />
+      {titleError ? (
+        <p role="alert" className="text-sm text-[#d92d20] dark:text-[#ff9d97]">
+          {titleError}
+        </p>
+      ) : null}
       <input
         aria-label={t("formDetailAria")}
         className={INPUT_CLASS}
@@ -5398,7 +5612,7 @@ function AddLaneForm({
       <div className="flex gap-2">
         <button
           type="submit"
-          disabled={!title.trim() || pending}
+          disabled={pending}
           className="h-10 flex-1 rounded-[6px] bg-[var(--accent)] text-[15px] font-semibold text-white transition hover:bg-[var(--accent-hover)] active:bg-[var(--accent-active)] disabled:opacity-50"
         >
           {pending ? t("adding") : t("add")}
@@ -5482,8 +5696,52 @@ function PrefsControls({
   );
 }
 
+/** v2.6 change-stamp auto-refresh: every 25 s, while the page is
+ * visible, poll the board's change stamp (board_meta.updatedAt via
+ * getBoardStamp). The first successful poll only seeds the remembered
+ * stamp; when a later poll differs, the board-backed queries are
+ * invalidated so their data refetches and re-renders in place — no
+ * reload, no remount, no scroll or transient-state reset. A failed
+ * poll is ignored silently and the next tick retries. This replaces
+ * the old blanket 60 s refetchInterval on ["board"] and ["programs"]:
+ * data now moves only when something actually changed. */
+function useBoardAutoRefresh(): void {
+  const queryClient = useQueryClient();
+  const stampRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    let cancelled = false;
+    const tick = async () => {
+      if (document.visibilityState !== "visible") return;
+      let stamp: string | null;
+      try {
+        stamp = (await api.getBoardStamp({})).updatedAt;
+      } catch {
+        return; // Silent: the next tick retries.
+      }
+      if (cancelled) return;
+      if (stampRef.current === undefined) {
+        stampRef.current = stamp; // First success only seeds the stamp.
+        return;
+      }
+      if (stamp !== stampRef.current) {
+        stampRef.current = stamp;
+        void queryClient.invalidateQueries({ queryKey: ["board"] });
+        void queryClient.invalidateQueries({ queryKey: ["recentlyClosed"] });
+        void queryClient.invalidateQueries({ queryKey: ["controlPanel"] });
+        void queryClient.invalidateQueries({ queryKey: ["programs"] });
+      }
+    };
+    const id = window.setInterval(() => void tick(), 25_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [queryClient]);
+}
+
 export function App() {
   const queryClient = useQueryClient();
+  useBoardAutoRefresh();
 
   // Display preferences: theme mode + UI language, persisted in
   // localStorage. Theme "system" resolves live against the OS setting.
@@ -5532,7 +5790,6 @@ export function App() {
   const board = useQuery({
     queryKey: ["board"],
     queryFn: () => api.getBoard({}),
-    refetchInterval: 60_000,
   });
   const weatherQuery = useQuery({
     queryKey: ["weather"],
@@ -5940,7 +6197,7 @@ export function App() {
         r.minutes !== null &&
         r.minutes >= 0 &&
         r.minutes >= nowMinutes &&
-        r.item.status !== "blocked",
+        !isBlockedItem(r.item),
     )?.key ?? null;
 
   // Hero count: everything waiting on Mark himself — the pending
@@ -6461,18 +6718,21 @@ export function App() {
             整条可点直达回国页，天数仍是视觉锚点。 */}
         <TripCountdownStrip onOpenChina={() => setPage("china")} />
 
-        {/* 1. 待 Mark 拍板 — 有条目时是永远置顶的强调卡。v1.8.2：为空时
-            「暂无待拍板」空条整条不渲染、拍板区直接不出现；仅当有一条
-            可撤销的最近拍板时，留一条只含 最近拍板 + 撤销 的细行。 */}
-        {data.decisions.length > 0 ? (
+        {/* 1. 待 Mark 拍板 — v2.8 起常驻第 1 页顶部：有条目时是永远置顶
+            的强调卡（与从前一字不差）；为空时同一位置渲染安静版卡片
+            （标题 + 「暂无待拍板」，无计数徽章），可撤销的最近拍板 +
+            撤销也收进这张空卡里（v1.8.2 的独立细行版取消）。内容口径：
+            这条只收 Main 每日决策汇总里真正需要 Mark 拍板的新事项；
+            被 Mark 定过「不再提」的事项永不进这条。 */}
         <section aria-label={t("decisionsTitle")} className="mt-2 [@media(max-height:949px)]:mt-1.5">
+        {data.decisions.length > 0 ? (
           <div className="rounded-[10px] border border-[var(--accent)] bg-[var(--surface)] px-[var(--space-card-x)] py-[var(--space-card-y)] shadow-[0_0_0_1px_var(--accent),0_4px_14px_rgba(28,31,35,0.06)]">
             <div className="flex items-center justify-between gap-3">
               <h2 className="flex items-center gap-2.5 text-base font-semibold tracking-tight text-[var(--text)]">
                 <SectionTile kind="decisions" />
                 {t("decisionsTitle")}
               </h2>
-              <span className={`${BADGE_CLASS} bg-[var(--accent)] font-semibold text-white`}>
+              <span className={`${BADGE_CLASS} bg-[var(--accent)] font-semibold text-[var(--on-accent)]`}>
                 {activeLang === "zh"
                   ? `${data.decisions.length} 件待拍板`
                   : `${data.decisions.length} pending`}
@@ -6536,26 +6796,37 @@ export function App() {
               </div>
             ) : null}
           </div>
+        ) : (
+          <div className={CARD_CLASS}>
+            <h2 className="flex items-center gap-2.5 text-base font-semibold tracking-tight text-[var(--text)]">
+              <SectionTile kind="decisions" />
+              {t("decisionsTitle")}
+            </h2>
+            <p className="mt-1.5 text-sm text-[var(--dim)]">{t("decisionsEmpty")}</p>
+            {lastVerdict && !lastVerdictStillListed ? (
+              <div className="mt-3 flex items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
+                <p className="text-sm leading-relaxed text-[var(--dim)]">
+                  {t("recentVerdict")}：{lastVerdict.title} — <VerdictMark verdict={lastVerdict.verdict} />
+                  <span className="ml-1.5">{formatTorontoTime(new Date(lastVerdict.at))}</span>
+                </p>
+                <button
+                  type="button"
+                  disabled={undoingId === lastVerdict.itemId}
+                  onClick={() => undoMutation.mutate(lastVerdict.itemId)}
+                  aria-label={`${t("undo")}：${lastVerdict.title}`}
+                  className="shrink-0 text-sm font-medium text-[var(--dim)] underline underline-offset-2 transition-opacity disabled:opacity-50"
+                >
+                  {undoingId === lastVerdict.itemId ? t("undoing") : t("undo")}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        )}
         </section>
-        ) : lastVerdict && !lastVerdictStillListed ? (
-        <div className="mt-2 flex flex-wrap items-center px-1 [@media(max-height:949px)]:mt-1.5">
-          <span className="ml-auto flex shrink-0 items-center gap-2 text-xs text-[var(--dim)]">
-            <span className="truncate">
-              {t("recentVerdict")}：{lastVerdict.title} — <VerdictMark verdict={lastVerdict.verdict} />{" "}
-              {formatTorontoTime(new Date(lastVerdict.at))}
-            </span>
-            <button
-              type="button"
-              disabled={undoingId === lastVerdict.itemId}
-              onClick={() => undoMutation.mutate(lastVerdict.itemId)}
-              aria-label={`${t("undo")}：${lastVerdict.title}`}
-              className="shrink-0 font-medium underline underline-offset-2 transition-opacity disabled:opacity-50"
-            >
-              {undoingId === lastVerdict.itemId ? t("undoing") : t("undo")}
-            </button>
-          </span>
-        </div>
-        ) : null}
+
+        {/* 本周钱况 — v2.8 新增，紧贴拍板条下方；读 getBoard 的 money
+            数组里两行周汇总（要定金 / 要完成款）。 */}
+        <WeekMoneyStrip money={data.money} />
 
         {/* 今日已完成 — 瘦身摘要行，点进第 4 页看 7 天归档 */}
         <DoneTodayStrip count={data.doneToday.length} onOpen={() => setPage("history")} />
@@ -6584,8 +6855,10 @@ export function App() {
                   // Third state: a blocked item is neither pending nor
                   // done — it never takes the past ✓ / dimmed treatment
                   // (so it never reads as completed) and never counts
-                  // as the next-up item.
-                  const blocked = item.status === "blocked";
+                  // as the next-up item. The state derives from the
+                  // item's own words (isBlockedItem), not just the
+                  // exact "blocked" status string.
+                  const blocked = isBlockedItem(item);
                   const minutes = row.minutes;
                   const past =
                     !blocked &&
@@ -6642,7 +6915,7 @@ export function App() {
                           </span>
                         ) : null}
                       </span>
-                      <StatusPill status={item.status} />
+                      <StatusPill item={item} />
                     </li>
                   );
                 })}

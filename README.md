@@ -44,6 +44,12 @@ This repo is the **sanitized public twin** of the live board. The live OpsDeck r
 
 ## Version notes
 
+**v2.8 (2026-12-28)**
+
+- **The decisions strip is now permanent on page 1.** It used to render only when something was waiting; now the card always sits at the top of the Today page — populated, it is the same accent card as before (count badge, answer / dismiss / undo flows untouched), and empty it renders the same card in a quiet variant: the section title plus a calm “暂无待拍板 / No decisions pending”, no count badge, with a just-answered verdict and its undo living inside the card instead of on a standalone thin line. Its content rule is part of the feature: the strip is fed only by the daily decision summary with genuinely new items that need the owner's call — parked, never-re-raise items never enter it.
+- **A new 本周钱况 (this week's money) strip sits directly under it.** It reads exactly two aggregate rows out of the board's money section — deposits still to collect and completion balances, written by the weekly collections feed — and shows each CAD figure in the board's money caliber (thousands separators, two decimals) with an “as of” date parsed from the rows' own notes. A missing row or a missing figure reads 尚未同步 — never $0, never a guessed number. The dormant money pipeline (retired as a page in v1.9.1, field-completed in v1.9.2) finally has its surface: two numbers, no page.
+- **Also landed since the v2.5 sync** (intermediate releases, folded into this export): page 1 polls a lightweight change stamp every 25 s and refetches board data only when something actually changed, replacing the blanket 60-second refresh; the four personal-device program rows were removed from the registry, with a one-time idempotent cleanup action for their stored state; a row's blocked state is now derived from everything the item itself says (a held marker in the detail counts, not just an exact “blocked” status); the decision and money lists are handed over in due-date order from the server, so no feed can drift back into stored order; and form inputs take their limits from the actions' own request schemas, with an empty title producing an inline error instead of a silently disabled button.
+
 **v2.5 (2026-11-17)**
 
 - **A seventh page: Tina Control Panel.** The board gains a page that watches the watcher — the AI operator's own health: memory and system files, spaces, skills, scheduled jobs, linked services, mail checks and AI-seat usage, filed as weekly snapshots through a new `reportControlPanel` action (migration 0013 adds the snapshots table). Each quantity carries a plain health verdict, the headline numbers get a week-by-week trend, and a 「该整理了」 cleanup list carries a suggested action per row (close / delete / keep) that the owner applies with a tap — cleanup rows ride the same items table via a new `panel` section, no second write path. Until the first snapshot lands, the page says 尚未同步 and shows no numbers at all.
@@ -112,4 +118,4 @@ This project was previously released under the MIT License. It is now source-ava
 For a commercial license, contact Ze (Mark) Song via https://github.com/marksong0917.
 ---
 
-OpsDeck · v2.5 · Built by Tina for Mark
+OpsDeck · v2.8 · Built by Tina for Mark

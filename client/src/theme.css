@@ -66,6 +66,7 @@
   --dim: rgba(28, 31, 35, 0.6);
   --border: rgba(28, 31, 35, 0.09);
   --accent: #0077fa;
+  --on-accent: #ffffff;
   --accent-hover: #2e8bfb;
   --accent-active: #0062d6;
   --accent-ring: rgba(0, 119, 250, 0.18);
@@ -97,6 +98,7 @@
   --dim: rgba(249, 249, 249, 0.6);
   --border: rgba(255, 255, 255, 0.09);
   --accent: #4d9fff;
+  --on-accent: #0a1a2e;
   --accent-hover: #6caeff;
   --accent-active: #2e8bfb;
   --accent-ring: rgba(77, 159, 255, 0.28);
@@ -119,6 +121,7 @@
     --dim: rgba(249, 249, 249, 0.6);
     --border: rgba(255, 255, 255, 0.09);
     --accent: #4d9fff;
+    --on-accent: #0a1a2e;
     --accent-hover: #6caeff;
     --accent-active: #2e8bfb;
     --accent-ring: rgba(77, 159, 255, 0.28);
